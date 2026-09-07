@@ -42,6 +42,13 @@ body {
   justify-content: center;
   background: var(--bg);
 }
+/* Author CSS overrides the browser's built-in [hidden] behavior whenever
+   it also sets `display` on the same element, regardless of selector
+   specificity — without this, setting `.hidden = true` on login-screen
+   in JS silently does nothing, since `display: flex` above still wins.
+   This is exactly why login appeared to succeed (200 in the network tab)
+   but the screen never switched over. */
+.login-screen[hidden] { display: none; }
 .login-box {
   background: var(--panel);
   border: 1px solid var(--border);
