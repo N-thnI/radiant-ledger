@@ -264,6 +264,10 @@ input:focus, select:focus, textarea:focus {
 }
 .modal-body { padding: 16px; }
 
+.pw-field { display: flex; gap: 6px; }
+.pw-field input { flex: 1; }
+.pw-toggle { font-size: 12px; padding: 6px 10px; white-space: nowrap; }
+
 .combo { position: relative; }
 .combo-list {
   display: none;

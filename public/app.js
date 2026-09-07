@@ -131,7 +131,16 @@ document.addEventListener('click', e => {
     return;
   }
   const backBtn = e.target.closest('[data-action="gateway"]');
-  if (backBtn) showTab('gateway');
+  if (backBtn) { showTab('gateway'); return; }
+
+  const pwToggle = e.target.closest('.pw-toggle');
+  if (pwToggle) {
+    const input = pwToggle.previousElementSibling;
+    const showing = input.type === 'text';
+    input.type = showing ? 'password' : 'text';
+    pwToggle.textContent = showing ? 'Show' : 'Hide';
+    pwToggle.setAttribute('aria-label', showing ? 'Show password' : 'Hide password');
+  }
 });
 
 document.addEventListener('keydown', e => {
@@ -925,7 +934,12 @@ async function loadUsers() {
     <div class="section-title">Add a user</div>
     <form id="add-user-form">
       <div class="voucher-row"><label>Username</label><input name="username" required /></div>
-      <div class="voucher-row"><label>Password</label><input name="password" type="password" required minlength="8" placeholder="min. 8 characters" /></div>
+      <div class="voucher-row"><label>Password</label>
+        <div class="pw-field">
+          <input name="password" type="password" required minlength="8" placeholder="min. 8 characters" />
+          <button type="button" class="pw-toggle" aria-label="Show password">Show</button>
+        </div>
+      </div>
       <div class="form-actions"><button type="submit">Add user (Enter)</button></div>
     </form>
   `;

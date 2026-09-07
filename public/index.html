@@ -10,7 +10,12 @@
     <form id="login-form" class="login-box">
       <div class="gateway-title">Radiant Multi Concept LLC — Ledger</div>
       <div class="voucher-row"><label>Username</label><input name="username" autocomplete="username" required /></div>
-      <div class="voucher-row"><label>Password</label><input name="password" type="password" autocomplete="current-password" required /></div>
+      <div class="voucher-row"><label>Password</label>
+        <div class="pw-field">
+          <input name="password" type="password" autocomplete="current-password" required />
+          <button type="button" class="pw-toggle" aria-label="Show password">Show</button>
+        </div>
+      </div>
       <div id="login-error" class="login-error" hidden></div>
       <div class="form-actions">
         <button type="submit">Log In (Enter)</button>
