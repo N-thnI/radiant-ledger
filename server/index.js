@@ -108,7 +108,12 @@ function requireAuth(req, res, next) {
 function bootstrapAdmin() {
   const count = db.prepare('SELECT COUNT(*) AS n FROM users').get().n;
   if (count > 0) return;
-  const password = crypto.randomBytes(9).toString('base64').replace(/[+/=]/g, '').slice(0, 12);
+  // Generate extra bytes before stripping +/=/ so the result is reliably
+  // 16 characters even after ambiguous ones are removed — the previous
+  // version could silently come out shorter (stripping chars post-hoc
+  // from a fixed-size input), producing an 11-char password with no
+  // indication anything was off.
+  const password = crypto.randomBytes(24).toString('base64').replace(/[+/=]/g, '').slice(0, 16);
   const { hash, salt } = hashPassword(password);
   db.prepare('INSERT INTO users (username, password_hash, password_salt) VALUES (?, ?, ?)').run('admin', hash, salt);
   const notice = [
@@ -142,6 +147,12 @@ process.on('uncaughtException', err => console.error('Uncaught exception:', err)
 process.on('unhandledRejection', err => console.error('Unhandled rejection:', err));
 
 const app = express();
+// Fly's edge proxies every request and sets X-Forwarded-For — without
+// this, Express (and express-rate-limit, which reads req.ip) can't tell
+// real visitor IPs apart from Fly's internal proxy, and express-rate-limit
+// refuses to run at all rather than silently mis-key by IP. Not needed
+// locally, where there's no proxy in front of us.
+if (ON_FLY) app.set('trust proxy', 1);
 app.use(express.json());
 app.use(express.static(path.join(__dirname, '..', 'public')));
 
