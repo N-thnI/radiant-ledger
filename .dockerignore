@@ -1,0 +1,9 @@
+node_modules
+db/radiant.db
+db/radiant.db-shm
+db/radiant.db-wal
+db/backups
+db/certs
+db/INITIAL_LOGIN.txt
+server.log
+.git

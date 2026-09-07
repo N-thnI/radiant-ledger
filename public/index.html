@@ -1,0 +1,106 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<title>Radiant Ledger</title>
+<link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <div id="login-screen" class="login-screen">
+    <form id="login-form" class="login-box">
+      <div class="gateway-title">Radiant Multi Concept LLC — Ledger</div>
+      <div class="voucher-row"><label>Username</label><input name="username" autocomplete="username" required /></div>
+      <div class="voucher-row"><label>Password</label><input name="password" type="password" autocomplete="current-password" required /></div>
+      <div id="login-error" class="login-error" hidden></div>
+      <div class="form-actions">
+        <button type="submit">Log In (Enter)</button>
+      </div>
+    </form>
+  </div>
+
+  <div id="app-shell" hidden>
+  <header class="topbar">
+    <div class="brand">Radiant Multi Concept LLC — Ledger</div>
+    <div class="today">
+      <span id="today-date"></span>
+      <span id="whoami"></span>
+      <button class="secondary" id="logout-btn">Log Out</button>
+    </div>
+  </header>
+
+  <main>
+    <section id="tab-gateway" class="tab-panel active">
+      <div class="gateway-title">Gateway of Radiant</div>
+      <div class="gateway-grid">
+        <div class="gateway-col">
+          <div class="gateway-heading">Masters</div>
+          <button class="gateway-item" data-key="1" data-tab="customers">1. Customers</button>
+          <button class="gateway-item" data-key="2" data-tab="shipments">2. Shipments</button>
+        </div>
+        <div class="gateway-col">
+          <div class="gateway-heading">Transactions</div>
+          <button class="gateway-item" data-key="3" data-action="new-shipment">3. New Shipment</button>
+          <button class="gateway-item" data-key="4" data-action="new-customer">4. New Customer</button>
+        </div>
+        <div class="gateway-col">
+          <div class="gateway-heading">Reports</div>
+          <button class="gateway-item" data-key="5" data-tab="dashboard">5. Dashboard Summary</button>
+          <button class="gateway-item" data-key="6" data-tab="users">6. Manage Users</button>
+        </div>
+      </div>
+      <div class="gateway-hint">Press a number key, or click, to select. Enter moves through form fields in sequence.</div>
+      <div class="gateway-stats" id="gateway-stats"></div>
+    </section>
+
+    <section id="tab-users" class="tab-panel">
+      <div class="panel-header">
+        <h2>Manage Users</h2>
+        <button class="secondary" data-action="gateway">Esc — Gateway</button>
+      </div>
+      <div id="users-content"></div>
+    </section>
+
+    <section id="tab-dashboard" class="tab-panel">
+      <div class="panel-header">
+        <h2>Dashboard Summary</h2>
+        <button class="secondary" data-action="gateway">Esc — Gateway</button>
+      </div>
+      <div id="dashboard-content"></div>
+    </section>
+
+    <section id="tab-shipments" class="tab-panel">
+      <div class="panel-header">
+        <h2>Shipments</h2>
+        <div>
+          <select id="status-filter">
+            <option value="">All statuses</option>
+          </select>
+          <button id="new-shipment-btn">+ New Shipment</button>
+          <a href="/api/export/shipments.csv" class="button-link">Export CSV</a>
+          <button class="secondary" data-action="gateway">Esc — Gateway</button>
+        </div>
+      </div>
+      <div id="shipments-list"></div>
+    </section>
+
+    <section id="tab-customers" class="tab-panel">
+      <div class="panel-header">
+        <h2>Customers</h2>
+        <div>
+          <button id="new-customer-btn">+ New Customer</button>
+          <a href="/api/export/customers.csv" class="button-link">Export CSV</a>
+          <button class="secondary" data-action="gateway">Esc — Gateway</button>
+        </div>
+      </div>
+      <div id="customers-list"></div>
+    </section>
+  </main>
+
+  <div id="modal-overlay" class="modal-overlay hidden">
+    <div id="modal" class="modal"></div>
+  </div>
+  </div>
+
+  <script src="app.js"></script>
+</body>
+</html>
