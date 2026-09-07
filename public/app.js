@@ -890,6 +890,15 @@ $('#login-form').addEventListener('submit', async e => {
   e.preventDefault();
   const data = Object.fromEntries(new FormData(e.target));
   const err = $('#login-error');
+  const btn = $('button[type="submit"]', e.target);
+  // Without this, a click gives no visible response until the request
+  // finishes — reads as "nothing happened," inviting repeated clicks that
+  // can burn through the login rate limit for what was really one attempt.
+  if (btn.disabled) return;
+  btn.disabled = true;
+  const originalLabel = btn.textContent;
+  btn.textContent = 'Logging in…';
+  err.hidden = true;
   try {
     const res = await fetch('/api/login', {
       method: 'POST',
@@ -906,6 +915,9 @@ $('#login-form').addEventListener('submit', async e => {
   } catch {
     err.textContent = 'Could not reach the server.';
     err.hidden = false;
+  } finally {
+    btn.disabled = false;
+    btn.textContent = originalLabel;
   }
 });
 

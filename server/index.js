@@ -160,7 +160,7 @@ app.use(express.static(path.join(__dirname, '..', 'public')));
 // general limit on the rest of the API as basic abuse protection.
 const loginLimiter = rateLimit({
   windowMs: 15 * 60 * 1000,
-  limit: 10,
+  limit: 20,
   standardHeaders: true,
   legacyHeaders: false,
   message: { error: 'Too many login attempts. Try again in a few minutes.' }
