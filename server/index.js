@@ -18,6 +18,64 @@ const SCHEMA_PATH = path.join(__dirname, '..', 'db', 'schema.sql');
 
 fs.mkdirSync(DATA_DIR, { recursive: true });
 const db = new DatabaseSync(DB_PATH);
+
+// One-time migration for databases created before shipments could stand
+// without a saved customer: customer_id was NOT NULL, and there was no
+// place to put a one-time shipper's name. SQLite can't drop a NOT NULL
+// constraint with ALTER TABLE, so this rebuilds the table when an old
+// schema is detected — a no-op on a fresh database (schema.sql below
+// already creates the new shape directly) and a no-op once already run.
+function migrateShipmentsForWalkIns() {
+  const cols = db.prepare("PRAGMA table_info(shipments)").all();
+  if (cols.length === 0) return; // fresh database — schema.sql creates the new shape directly
+  if (cols.some(c => c.name === 'walk_in_name')) return; // already migrated
+
+  console.log('Migrating shipments table to allow walk-in (non-customer) shipments...');
+  db.exec('PRAGMA foreign_keys = OFF;');
+  db.exec('BEGIN');
+  try {
+    db.exec(`
+      CREATE TABLE shipments_new (
+        id                INTEGER PRIMARY KEY AUTOINCREMENT,
+        customer_id       INTEGER REFERENCES customers(id),
+        walk_in_name      TEXT,
+        walk_in_phone     TEXT,
+        shipment_type     TEXT NOT NULL CHECK (shipment_type IN ('vehicle','cargo','mixed')),
+        status            TEXT NOT NULL DEFAULT 'booked' CHECK (status IN (
+                              'booked','picked_up','departed','in_transit',
+                              'arrived','customs','cleared','delivered','cancelled'
+                            )),
+        origin_port       TEXT NOT NULL DEFAULT 'Newark, NJ',
+        destination_port  TEXT,
+        carrier_vessel    TEXT,
+        booked_date       TEXT,
+        pickup_date       TEXT,
+        departed_date     TEXT,
+        arrived_date      TEXT,
+        customs_start_date TEXT,
+        cleared_date      TEXT,
+        delivered_date    TEXT,
+        notes             TEXT,
+        created_at        TEXT NOT NULL DEFAULT (datetime('now')),
+        updated_at        TEXT NOT NULL DEFAULT (datetime('now')),
+        CHECK (customer_id IS NOT NULL OR walk_in_name IS NOT NULL)
+      );
+    `);
+    const oldCols = cols.map(c => c.name).join(', ');
+    db.exec(`INSERT INTO shipments_new (${oldCols}) SELECT ${oldCols} FROM shipments;`);
+    db.exec('DROP TABLE shipments;');
+    db.exec('ALTER TABLE shipments_new RENAME TO shipments;');
+    db.exec('COMMIT');
+    console.log('Migration complete.');
+  } catch (err) {
+    db.exec('ROLLBACK');
+    throw err;
+  } finally {
+    db.exec('PRAGMA foreign_keys = ON;');
+  }
+}
+migrateShipmentsForWalkIns();
+
 db.exec(fs.readFileSync(SCHEMA_PATH, 'utf8'));
 // WAL lets one writer and multiple readers work concurrently instead of
 // locking the whole file — matters once more than one person is hitting
@@ -339,10 +397,23 @@ app.delete('/api/customers/:id', (req, res) => {
 
 // ---------- Shipments ----------
 
+// A shipment's display name/phone come from its saved customer when
+// linked, or its own walk_in_name/walk_in_phone otherwise — this SELECT
+// fragment (and its LEFT JOIN) is reused everywhere a shipment needs to
+// show "who" without caring whether that's a saved customer or not.
+const SHIPMENT_SELECT = `
+  SELECT s.*,
+         COALESCE(c.name, s.walk_in_name) AS customer_name,
+         COALESCE(c.phone, s.walk_in_phone) AS customer_phone,
+         c.email AS customer_email,
+         (s.customer_id IS NOT NULL) AS is_saved_customer
+  FROM shipments s
+  LEFT JOIN customers c ON c.id = s.customer_id
+`;
+
 app.get('/api/shipments', (req, res) => {
   const { status, customer_id } = req.query;
-  let sql = `SELECT s.*, c.name AS customer_name FROM shipments s
-             JOIN customers c ON c.id = s.customer_id WHERE 1=1`;
+  let sql = SHIPMENT_SELECT + ' WHERE 1=1';
   const params = [];
   if (status) { sql += ' AND s.status = ?'; params.push(status); }
   if (customer_id) { sql += ' AND s.customer_id = ?'; params.push(customer_id); }
@@ -353,29 +424,46 @@ app.get('/api/shipments', (req, res) => {
 });
 
 app.post('/api/shipments', (req, res) => {
-  const { customer_id, shipment_type, destination_port, carrier_vessel, booked_date, notes } = req.body;
-  if (!customer_id || !shipment_type) {
-    return res.status(400).json({ error: 'customer_id and shipment_type are required' });
+  const { customer_id, walk_in_name, walk_in_phone, shipment_type, destination_port, carrier_vessel, booked_date, notes } = req.body;
+  if (!shipment_type) return res.status(400).json({ error: 'shipment_type is required' });
+  if (!customer_id && !walk_in_name) {
+    return res.status(400).json({ error: 'Either customer_id (a saved customer) or walk_in_name is required' });
   }
   const info = db.prepare(
-    `INSERT INTO shipments (customer_id, shipment_type, destination_port, carrier_vessel, booked_date, notes)
-     VALUES (?, ?, ?, ?, COALESCE(?, datetime('now')), ?)`
-  ).run(customer_id, shipment_type, destination_port || null, carrier_vessel || null, booked_date || null, notes || null);
+    `INSERT INTO shipments (customer_id, walk_in_name, walk_in_phone, shipment_type, destination_port, carrier_vessel, booked_date, notes)
+     VALUES (?, ?, ?, ?, ?, ?, COALESCE(?, datetime('now')), ?)`
+  ).run(customer_id || null, customer_id ? null : (walk_in_name || null), customer_id ? null : (walk_in_phone || null),
+        shipment_type, destination_port || null, carrier_vessel || null, booked_date || null, notes || null);
   const shipmentId = info.lastInsertRowid;
   db.prepare(`INSERT INTO status_history (shipment_id, status, notes) VALUES (?, 'booked', 'Shipment created')`).run(shipmentId);
-  res.status(201).json(db.prepare('SELECT * FROM shipments WHERE id = ?').get(shipmentId));
+  res.status(201).json(db.prepare(SHIPMENT_SELECT + ' WHERE s.id = ?').get(shipmentId));
 });
 
 app.get('/api/shipments/:id', (req, res) => {
-  const shipment = db.prepare(
-    `SELECT s.*, c.name AS customer_name FROM shipments s
-     JOIN customers c ON c.id = s.customer_id WHERE s.id = ?`
-  ).get(req.params.id);
+  const shipment = db.prepare(SHIPMENT_SELECT + ' WHERE s.id = ?').get(req.params.id);
   if (!shipment) return res.status(404).json({ error: 'not found' });
   const items = db.prepare('SELECT * FROM cargo_items WHERE shipment_id = ?').all(req.params.id);
   const history = db.prepare('SELECT * FROM status_history WHERE shipment_id = ? ORDER BY changed_at').all(req.params.id);
   const financials = shipmentFinancials(req.params.id);
   res.json({ ...shipment, items, history, financials });
+});
+
+// Turn a walk-in shipper into a saved Customer — the explicit "this
+// person is a regular now" action. Creates the customer record from
+// whatever name/phone are already on the shipment, links this shipment
+// to it, and clears the walk-in fields (now redundant).
+app.post('/api/shipments/:id/promote-customer', (req, res) => {
+  const shipment = db.prepare('SELECT * FROM shipments WHERE id = ?').get(req.params.id);
+  if (!shipment) return res.status(404).json({ error: 'not found' });
+  if (shipment.customer_id) return res.status(400).json({ error: 'Already linked to a saved customer' });
+  if (!shipment.walk_in_name) return res.status(400).json({ error: 'No walk-in name on this shipment to promote' });
+
+  const info = db.prepare(
+    'INSERT INTO customers (name, phone) VALUES (?, ?)'
+  ).run(shipment.walk_in_name, shipment.walk_in_phone || null);
+  db.prepare('UPDATE shipments SET customer_id = ?, walk_in_name = NULL, walk_in_phone = NULL WHERE id = ?')
+    .run(info.lastInsertRowid, req.params.id);
+  res.json(db.prepare(SHIPMENT_SELECT + ' WHERE s.id = ?').get(req.params.id));
 });
 
 app.delete('/api/shipments/:id', (req, res) => {
@@ -423,7 +511,7 @@ app.patch('/api/shipments/:id/status', (req, res) => {
 });
 
 app.put('/api/shipments/:id', (req, res) => {
-  const fields = ['shipment_type', 'destination_port', 'carrier_vessel', 'notes', 'booked_date'];
+  const fields = ['shipment_type', 'destination_port', 'carrier_vessel', 'notes', 'booked_date', 'walk_in_name', 'walk_in_phone'];
   const shipment = db.prepare('SELECT * FROM shipments WHERE id = ?').get(req.params.id);
   if (!shipment) return res.status(404).json({ error: 'not found' });
   const updates = {};
@@ -433,7 +521,7 @@ app.put('/api/shipments/:id', (req, res) => {
     db.prepare(`UPDATE shipments SET ${setClause}, updated_at = datetime('now') WHERE id = ?`)
       .run(...Object.values(updates), req.params.id);
   }
-  res.json(db.prepare('SELECT * FROM shipments WHERE id = ?').get(req.params.id));
+  res.json(db.prepare(SHIPMENT_SELECT + ' WHERE s.id = ?').get(req.params.id));
 });
 
 // ---------- Cargo items ----------
@@ -541,16 +629,16 @@ app.delete('/api/payments/:id', (req, res) => {
 
 function buildLedgerEntries({ from, to } = {}) {
   const payments = db.prepare(
-    `SELECT p.*, s.customer_id, c.name AS customer_name
+    `SELECT p.*, s.customer_id, COALESCE(c.name, s.walk_in_name) AS customer_name
      FROM payments p
      JOIN shipments s ON s.id = p.shipment_id
-     JOIN customers c ON c.id = s.customer_id`
+     LEFT JOIN customers c ON c.id = s.customer_id`
   ).all();
   const outflowCharges = db.prepare(
-    `SELECT ch.*, s.customer_id, c.name AS customer_name
+    `SELECT ch.*, s.customer_id, COALESCE(c.name, s.walk_in_name) AS customer_name
      FROM charges ch
      JOIN shipments s ON s.id = ch.shipment_id
-     JOIN customers c ON c.id = s.customer_id
+     LEFT JOIN customers c ON c.id = s.customer_id
      WHERE ch.is_pass_through = 1`
   ).all();
 
@@ -657,12 +745,12 @@ app.get('/api/export/customers.csv', (req, res) => {
 });
 
 app.get('/api/export/shipments.csv', (req, res) => {
-  const shipments = db.prepare(
-    `SELECT s.*, c.name AS customer_name FROM shipments s JOIN customers c ON c.id = s.customer_id ORDER BY s.created_at DESC`
-  ).all().map(s => ({ ...s, financials: shipmentFinancials(s.id) }));
+  const shipments = db.prepare(SHIPMENT_SELECT + ' ORDER BY s.created_at DESC')
+    .all().map(s => ({ ...s, financials: shipmentFinancials(s.id) }));
   const csv = toCsv(shipments, [
     { label: 'ID', value: r => r.id },
     { label: 'Customer', value: r => r.customer_name },
+    { label: 'Saved Customer', value: r => r.is_saved_customer ? 'Yes' : 'No' },
     { label: 'Type', value: r => r.shipment_type },
     { label: 'Status', value: r => r.status },
     { label: 'Origin', value: r => r.origin_port },
@@ -743,10 +831,7 @@ app.get('/api/backups', (req, res) => {
 // ---------- Printable receipt ----------
 
 app.get('/receipts/:id', (req, res) => {
-  const shipment = db.prepare(
-    `SELECT s.*, c.name AS customer_name, c.phone AS customer_phone, c.email AS customer_email
-     FROM shipments s JOIN customers c ON c.id = s.customer_id WHERE s.id = ?`
-  ).get(req.params.id);
+  const shipment = db.prepare(SHIPMENT_SELECT + ' WHERE s.id = ?').get(req.params.id);
   if (!shipment) return res.status(404).send('Shipment not found');
   const items = db.prepare('SELECT * FROM cargo_items WHERE shipment_id = ?').all(req.params.id);
   const f = shipmentFinancials(req.params.id);

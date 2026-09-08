@@ -34,7 +34,14 @@ CREATE TABLE IF NOT EXISTS customers (
 
 CREATE TABLE IF NOT EXISTS shipments (
   id                INTEGER PRIMARY KEY AUTOINCREMENT,
-  customer_id       INTEGER NOT NULL REFERENCES customers(id),
+  -- Nullable on purpose: a shipment doesn't require a saved Customer.
+  -- customer_id is set only for a known/regular customer; a one-time
+  -- shipper's name/phone live directly on the shipment instead
+  -- (walk_in_name/walk_in_phone) and never touch the customers table
+  -- unless someone explicitly promotes them to a saved customer.
+  customer_id       INTEGER REFERENCES customers(id),
+  walk_in_name      TEXT,
+  walk_in_phone     TEXT,
   shipment_type     TEXT NOT NULL CHECK (shipment_type IN ('vehicle','cargo','mixed')),
   status            TEXT NOT NULL DEFAULT 'booked' CHECK (status IN (
                         'booked','picked_up','departed','in_transit',
@@ -52,7 +59,8 @@ CREATE TABLE IF NOT EXISTS shipments (
   delivered_date    TEXT,
   notes             TEXT,
   created_at        TEXT NOT NULL DEFAULT (datetime('now')),
-  updated_at        TEXT NOT NULL DEFAULT (datetime('now'))
+  updated_at        TEXT NOT NULL DEFAULT (datetime('now')),
+  CHECK (customer_id IS NOT NULL OR walk_in_name IS NOT NULL)
 );
 
 CREATE TABLE IF NOT EXISTS status_history (

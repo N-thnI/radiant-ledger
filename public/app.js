@@ -309,7 +309,7 @@ async function loadShipments() {
     <div class="card" data-id="${s.id}">
       <div class="card-row">
         <div>
-          <h3>#${s.id} — ${esc(s.customer_name)} <span class="badge status-${esc(s.status)}">${esc(s.status.replace('_', ' '))}</span></h3>
+          <h3>#${s.id} — ${esc(s.customer_name)} ${s.is_saved_customer ? '' : '<span class="badge">walk-in</span>'} <span class="badge status-${esc(s.status)}">${esc(s.status.replace('_', ' '))}</span></h3>
           <div class="meta">${esc(s.shipment_type)} · ${esc(s.origin_port)} → ${esc(s.destination_port || 'TBD')} · booked ${fmtDate(s.booked_date)}</div>
         </div>
         <div style="text-align:right">
@@ -377,27 +377,26 @@ async function openShipmentForm() {
     const nameInput = $('#customer-input', form);
     const hiddenId = $('#customer-id-hidden', form);
     const typedName = nameInput.value.trim();
-    if (!typedName) { nameInput.focus(); alert('Enter a customer name.'); return; }
-
-    let customerId = hiddenId.value;
-    if (!customerId) {
-      // No suggestion was explicitly picked — reuse an existing customer
-      // of the same name if one exists, otherwise create a lightweight
-      // one-time customer record on the fly. If they ship again under the
-      // same name, the combo box matches and reuses the same record, so
-      // their history accumulates automatically without a separate
-      // "create customer" step up front.
-      const existing = customers.find(c => c.name.toLowerCase() === typedName.toLowerCase());
-      if (existing) {
-        customerId = existing.id;
-      } else {
-        const created = await api('/customers', { method: 'POST', body: JSON.stringify({ name: typedName }) });
-        customerId = created.id;
-      }
-    }
+    if (!typedName) { nameInput.focus(); alert('Enter a name.'); return; }
 
     const data = Object.fromEntries(new FormData(e.target));
-    data.customer_id = customerId;
+    if (hiddenId.value) {
+      // A suggestion was explicitly picked — link to that saved customer.
+      data.customer_id = hiddenId.value;
+    } else {
+      // Free text with nothing picked — this is a walk-in, not a saved
+      // customer. Reuse an existing customer only on an exact name match
+      // (so retyping a regular's name still attaches to their history);
+      // otherwise the name lives on the shipment itself and nothing gets
+      // written to the customers table. Someone becomes a saved customer
+      // only via the explicit "Save as Customer" action later.
+      const existing = customers.find(c => c.name.toLowerCase() === typedName.toLowerCase());
+      if (existing) {
+        data.customer_id = existing.id;
+      } else {
+        data.walk_in_name = typedName;
+      }
+    }
     data.booked_date = data.booked_date_input || undefined;
     delete data.booked_date_input;
     const shipment = await api('/shipments', { method: 'POST', body: JSON.stringify(data) });
@@ -427,7 +426,7 @@ function setupCustomerCombo(form, customers) {
       .slice(0, 8);
     highlighted = -1;
     if (!matches.length) {
-      list.innerHTML = `<div class="combo-empty">No match — "${esc(input.value.trim())}" will be created as a new customer</div>`;
+      list.innerHTML = `<div class="combo-empty">No match — "${esc(input.value.trim())}" will ship as a one-time customer (not saved to Customers)</div>`;
       list.classList.add('open');
       return;
     }
@@ -533,9 +532,10 @@ async function openShipmentDetail(id) {
   `).join('');
 
   openModal(`
-    <h2>Shipment #${s.id} — ${esc(s.customer_name)}</h2>
+    <h2>Shipment #${s.id} — ${esc(s.customer_name)} ${s.is_saved_customer ? '' : '<span class="badge">walk-in</span>'}</h2>
     <div class="modal-body">
     <div class="meta">${esc(s.shipment_type)} · ${esc(s.origin_port)} → ${esc(s.destination_port || 'TBD')} · ${esc(s.carrier_vessel || 'carrier TBD')}</div>
+    ${!s.is_saved_customer ? `<div class="form-actions" style="justify-content:flex-start"><button type="button" class="secondary" id="promote-customer">Save "${esc(s.customer_name)}" as a Customer</button></div>` : ''}
     <div class="status-track">${statusButtons}</div>
 
     <div class="section-title">Financial summary</div>
@@ -607,6 +607,17 @@ async function openShipmentDetail(id) {
   $('#cancel-modal').addEventListener('click', closeModal);
   $('#print-receipt').addEventListener('click', () => window.open(`/receipts/${id}`, '_blank'));
   $('#edit-shipment').addEventListener('click', () => openShipmentEditForm(s));
+  const promoteBtn = $('#promote-customer');
+  if (promoteBtn) {
+    promoteBtn.addEventListener('click', guardedClick(async () => {
+      if (!confirm(`Save "${s.customer_name}" as a Customer? Future shipments under this name will attach to their history.`)) return;
+      await api(`/shipments/${id}/promote-customer`, { method: 'POST' });
+      openShipmentDetail(id);
+      loadShipments();
+      loadCustomers();
+      loadDashboard();
+    }));
+  }
   $('#delete-shipment').addEventListener('click', guardedClick(async () => {
     if (!confirm(`Delete shipment #${id} for ${s.customer_name}? This also removes its cargo items, charges, and payments. This cannot be undone.`)) return;
     await api(`/shipments/${id}`, { method: 'DELETE' });
